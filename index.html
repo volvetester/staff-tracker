@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="hi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>स्टाफ उपस्थिति व समय-पालन ट्रैकर</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+*{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.in{width:100%;border:1px solid #ccc;border-radius:8px;padding:10px;background:#fff}
+.btn{color:#fff;border-radius:8px;padding:10px 14px;font-weight:600}
+.cg{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;text-align:center;font-size:11px}
+.cg i{display:block}
+.ci{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;margin:1px auto}
+.ci.b{width:42px;height:42px;font-size:16px}.ci.s{width:24px;height:24px;font-size:11px}
+.tb{border-collapse:collapse;width:100%;font-size:12px}.tb td,.tb th{border:1px solid #999;padding:2px 4px}
+.chip{border:2px solid;border-radius:8px;padding:8px 6px;font-size:13px;font-weight:600}
+@media print{.np{display:none!important}body{background:#fff}#c{padding:0!important}}
+</style><style id="ps"></style></head>
+<body class="bg-gray-100 text-gray-900">
+<div id="app"></div><div id="toast" class="hidden"></div>
+<script type="module">
+// =====================================================================
+// ★ यहाँ अपनी जानकारी भरें ★
+const firebaseConfig = { apiKey:"", authDomain:"", projectId:"", storageBucket:"", messagingSenderId:"", appId:"" };
+const SUPER_ADMIN_EMAIL = "deepakmakandipur@gmail.com"; // Super Admin की email
+const MAX_EMAILS_PER_SCHOOL = 5; // हर विद्यालय में अधिकतम अधिकृत Gmail की संख्या (जरूरत हो तो यहाँ बदलें)
+// =====================================================================
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,signOut} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,collection,doc,getDocs,setDoc,addDoc,updateDoc,deleteDoc,query,where} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+const fapp=initializeApp(firebaseConfig),auth=getAuth(fapp);
+const db=initializeFirestore(fapp,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})});
+const $=s=>document.querySelector(s),SU=SUPER_ADMIN_EMAIL.toLowerCase();
+const S={D:{},get sc(){return this.schools?.[this.id]||{}}};let teachers=[],att={};
+const P2=n=>String(n).padStart(2,'0');
+const ist=()=>{const d=new Date(Date.now()+19800000);return `${d.getUTCFullYear()}-${P2(d.getUTCMonth()+1)}-${P2(d.getUTCDate())}`};
+const fd=d=>d.split('-').reverse().join('/');
+const U=d=>{const[y,m,x]=d.split('-').map(Number);return new Date(Date.UTC(y,m-1,x))};
+const dow=d=>U(d).getUTCDay();
+const addD=(d,n)=>{const t=U(d);t.setUTCDate(t.getUTCDate()+n);return `${t.getUTCFullYear()}-${P2(t.getUTCMonth()+1)}-${P2(t.getUTCDate())}`};
+const range=(a,b)=>{const r=[];for(let d=a;d<=b;d=addD(d,1))r.push(d);return r};
+const tm=t=>{const[h,m]=t.split(':').map(Number);return h*60+m};
+const hm=m=>`${Math.floor(m/60)}:${P2(m%60)}`;
+const DAYS=['रवि','सोम','मंगल','बुध','गुरु','शुक्र','शनि'];
+const MON=['जनवरी','फरवरी','मार्च','अप्रैल','मई','जून','जुलाई','अगस्त','सितंबर','अक्टूबर','नवंबर','दिसंबर'];
+const C={P:'#22c55e',L:'#eab308',E:'#f97316',LE:'#a855f7',CL:'#3b82f6',A:'#ef4444',H:'#9ca3af'};
+const RC={P:'उ',L:'ले',E:'ज',LE:'ले+ज',CL:'अव',A:'अन',H:'—',N:''};
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const toast=(m,e)=>{const t=$('#toast');t.textContent=m;t.className='np fixed top-3 left-1/2 -translate-x-1/2 px-4 py-2 rounded text-white z-50 '+(e?'bg-red-600':'bg-green-700');setTimeout(()=>t.className='hidden',2500)};
+const errm=e=>{const c=e?.code||'';return c.includes('permission')?'अनुमति नहीं है (permission त्रुटि)':c.includes('unavailable')||!navigator.onLine?'इंटरनेट उपलब्ध नहीं है':c.includes('auth/')?'लॉगिन नहीं हो सका, दोबारा कोशिश करें':'त्रुटि: '+(e.message||e)};
+const prt=l=>{$('#ps').textContent=`@page{size:A4 ${l?'landscape':'portrait'};margin:8mm}`;setTimeout(()=>print(),200)};
+
+// ---------- समय/गणना ----------
+const sched=d=>{const T=S.sc.timings||[];for(const t of T)if(t.to&&t.from===d&&t.to===d)return t;let b=null;for(const t of T)if(!t.to&&t.from<=d&&(!b||t.from>=b.from))b=t;return b};
+const hol=d=>(S.sc.holidays||[]).find(h=>h.from<=d&&d<=h.to);
+const spc=d=>(S.sc.special||[]).includes(d);
+const off=d=>(dow(d)===0||hol(d))&&!spc(d);
+const wd=(t,d)=>!!sched(d)&&(!t.join||d>=t.join)&&!off(d);
+const ev=r=>{const dur=r.dur,z={late:0,early:0,mid:0};if(r.st==='CL')return{k:'CL',lost:0,dur,...z};if(r.st==='A')return{k:'A',lost:dur,dur,...z};
+const late=r.fl?Math.max(0,tm(r.in)-tm(r.ss)):0,early=r.fe?Math.max(0,tm(r.se)-tm(r.out)):0,mid=r.fm?Math.max(0,tm(r.back)-tm(r.gone)):0;
+return{k:(r.fl&&(r.fe||r.fm))?'LE':r.fl?'L':(r.fe||r.fm)?'E':'P',lost:Math.min(dur,late+early+mid),dur,late,early,mid}};
+const dl=r=>{const e=ev(r),a=[];if(r.st==='A')return[`पूरे दिन अनुपस्थित (${e.lost} मिनट)`];if(r.st==='CL')return['स्वीकृत अवकाश'];
+if(r.fl)a.push(`${r.in} बजे आए (${e.late} मिनट लेट)`);if(r.fe)a.push(`${r.out} बजे गए (${e.early} मिनट पहले)`);if(r.fm)a.push(`${r.gone} से ${r.back} तक अनुपस्थित (${e.mid} मिनट)`);return a};
+const lab=r=>r.st==='A'?'अनधिकृत अनुपस्थित':r.st==='CL'?'स्वीकृत अवकाश':[r.fl&&'लेट आगमन',r.fe&&'जल्दी प्रस्थान',r.fm&&'बीच में अनुपस्थित'].filter(Boolean).join(' + ')||'उपस्थित';
+const dk=(t,d)=>{if(t.join&&d<t.join)return'N';if(off(d))return'H';if(!wd(t,d))return'N';const r=att[`${d}_${t.id}`];return r?ev(r).k:'N'};
+function stats(t,ds){const T=ist(),s={wd:0,rec:0,pres:0,P:0,CL:0,A:0,lateD:0,earlyD:0,midD:0,lost:0,sch:0,wl:Array(7).fill(0),streak:0};let cur=0;
+for(const d of ds){if(d>T||!wd(t,d))continue;s.wd++;const r=att[`${d}_${t.id}`];if(!r){cur=0;continue}s.rec++;const e=ev(r);
+if(e.k==='A'){s.A++;cur++;s.streak=Math.max(s.streak,cur)}else cur=0;if(e.k==='CL')s.CL++;else if(e.k!=='A')s.pres++;if(e.k==='P')s.P++;
+if(r.fl)s.lateD++;if(r.fe)s.earlyD++;if(r.fm)s.midD++;if(e.k!=='CL')s.sch+=e.dur;s.lost+=e.lost;if(e.k!=='A'&&e.lost)s.wl[dow(d)]+=e.lost}
+return s}
+const pp=s=>s.sch?((s.sch-s.lost)/s.sch*100).toFixed(1):'—';
+
+// ---------- अवधि ----------
+const perUI=p=>`<select id=${p}t class=in onchange="pc('${p}')"><option value=m>महीना</option><option value=s>पूरा शैक्षणिक सत्र (अप्रैल–मार्च)</option><option value=y>पूरा कैलेंडर वर्ष</option><option value=r>तारीख range</option></select><div id=${p}i></div>`;
+window.pc=p=>{const t=$('#'+p+'t').value,T=ist(),y=+T.slice(0,4),m=+T.slice(5,7);$('#'+p+'i').innerHTML=t=='m'?`<input type=month id=${p}a class=in value="${T.slice(0,7)}">`:t=='r'?`<div class="flex gap-2"><input type=date id=${p}a class=in value="${T.slice(0,8)}01"><input type=date id=${p}b class=in value="${T}"></div>`:`<input type=number id=${p}a class=in value="${t=='s'&&m<4?y-1:y}">`};
+const gp=p=>{const t=$('#'+p+'t').value,a=$('#'+p+'a').value;if(!a)return null;
+if(t=='m'){const[y,m]=a.split('-').map(Number);return{t,from:a+'-01',to:`${a}-${P2(new Date(Date.UTC(y,m,0)).getUTCDate())}`,label:`${MON[m-1]} ${y}`}}
+if(t=='s')return{t,from:`${a}-04-01`,to:`${+a+1}-03-31`,label:`शैक्षणिक सत्र ${a}–${+a+1}`};
+if(t=='y')return{t,from:`${a}-01-01`,to:`${a}-12-31`,label:`कैलेंडर वर्ष ${a}`};
+const b=$('#'+p+'b').value;return b&&b>=a?{t,from:a,to:b,label:`${fd(a)} से ${fd(b)}`}:null};
+const months=p=>{const r=[];let[y,m]=p.from.split('-').map(Number);const[y2,m2]=p.to.split('-').map(Number);while(y<y2||y==y2&&m<=m2){r.push([y,m]);if(++m>12){m=1;y++}}return r};
+const mdates=([y,m],p)=>range(`${y}-${P2(m)}-01`,`${y}-${P2(m)}-${P2(new Date(Date.UTC(y,m,0)).getUTCDate())}`).filter(d=>d>=p.from&&d<=p.to);
+const ph=(p,x='')=>`<div style="text-align:center;margin-bottom:8px"><div style="font-size:18px;font-weight:700">${esc(S.sc.name)}</div><div>${esc(S.sc.address||'')}</div><div>अवधि: ${p.label} ${x}</div></div>`;
+const sg=`<div style="margin-top:40px;text-align:right">प्रधानाध्यापक हस्ताक्षर: ______________</div>`;
+async function loadAtt(a,b){try{(await getDocs(query(collection(db,'schools',S.id,'attendance'),where('date','>=',a),where('date','<=',b)))).forEach(x=>att[x.id]=x.data())}catch(e){toast(errm(e),1)}}
+const minT=(a,b)=>a<b?a:b;
+
+// ---------- लॉगिन ----------
+function loginV(){$('#app').innerHTML=`<div class="p-6 max-w-sm mx-auto mt-10 space-y-4 text-center"><h1 class="text-xl font-bold">स्टाफ उपस्थिति व समय-पालन ट्रैकर</h1><button class="btn bg-blue-600 w-full" onclick="lg()">🔐 Google से लॉगिन करें</button></div>`}
+const gprov=new GoogleAuthProvider();gprov.setCustomParameters({prompt:'select_account'});
+window.lg=async()=>{try{await signInWithPopup(auth,gprov)}catch(e){const c=e?.code||'';
+if(c.includes('popup-blocked')||c.includes('operation-not-supported')||c.includes('web-storage-unsupported')){try{await signInWithRedirect(auth,gprov)}catch(x){toast(errm(x),1)}}
+else if(!c.includes('cancelled')&&!c.includes('popup-closed'))toast(errm(e),1)}};
+getRedirectResult(auth).catch(e=>toast(errm(e),1));
+window.lo=()=>signOut(auth);
+async function loadSchools(){const m={};if(S.sup)(await getDocs(collection(db,'schools'))).forEach(d=>m[d.id]=d.data());
+else for(const f of['editors','viewers'])(await getDocs(query(collection(db,'schools'),where(f,'array-contains',S.em)))).forEach(d=>m[d.id]=d.data());S.schools=m}
+async function pick(id){S.id=id;S.edit=S.sup||(S.sc.editors||[]).includes(S.em);S.D={};att={};S.date=ist();
+try{teachers=(await getDocs(collection(db,'schools',id,'teachers'))).docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>a.name.localeCompare(b.name,'hi'))}catch(e){toast(errm(e),1);teachers=[]}}
+const unauth=()=>{$('#app').innerHTML=`<div class="p-8 text-center"><p class="text-red-600 text-lg mb-4">आपकी email अधिकृत नहीं है</p><button class="btn bg-gray-700" onclick="lo()">लॉगआउट</button></div>`};
+onAuthStateChanged(auth,async u=>{if(!u)return loginV();S.em=(u.email||'').toLowerCase();S.sup=S.em===SU;S.id=null;S.schools={};teachers=[];att={};
+try{await loadSchools()}catch(e){if(!S.sup&&(e?.code||'').includes('permission'))return unauth();$('#app').innerHTML=`<div class="p-8 text-center text-red-600">${errm(e)}<div class="mt-4"><button class="btn bg-gray-700" onclick="lo()">लॉगआउट</button></div></div>`;return}
+const ids=Object.keys(S.schools);
+if(!ids.length&&!S.sup)return unauth();
+if(ids.length)await pick(ids[0]);go(ids.length?'att':'cp')});
+window.sw=async id=>{await pick(id);go(S.tab)};
+
+// ---------- ढाँचा ----------
+const SC=()=>{const e=Object.entries(S.schools);return e.length>1?`<select class="in" style="flex:1" onchange="sw(this.value)">${e.map(([i,x])=>`<option value="${i}" ${i===S.id?'selected':''}>${esc(x.name)}</option>`).join('')}</select>`:`<span class="flex-1 font-bold truncate">${e.length?esc(e[0][1].name):''}</span>`};
+function shell(){const T=S.id?[['att','दैनिक हाज़िरी'],['ts','शिक्षक समरी'],['ss','स्कूल समरी'],['set','सेटिंग्स']]:[];if(S.sup)T.push(['cp','कंट्रोल पैनल']);
+$('#app').innerHTML=`<div class="np sticky top-0 bg-white shadow z-10 p-2 flex gap-2 items-center">${SC()}${S.id&&!S.edit?'<span class="bg-gray-700 text-white text-xs px-2 py-1 rounded">केवल देखने के लिए</span>':''}<button onclick="lo()" class="text-sm text-red-600">लॉगआउट</button></div><div id=c class="p-3 pb-24"></div><nav class="np fixed bottom-0 inset-x-0 bg-white border-t flex">${T.map(([k,n])=>`<button onclick="go('${k}')" class="flex-1 py-3 text-xs ${S.tab==k?'font-bold text-blue-700 border-t-2 border-blue-700':''}">${n}</button>`).join('')}</nav>`}
+window.go=t=>{if(!S.id)t='cp';S.tab=t;shell();({att:tAtt,ts:tTS,ss:tSS,set:tSet,cp:tCP})[t]()};
+
+// ---------- दैनिक हाज़िरी ----------
+const pStart=()=>{const T=ist(),y=+T.slice(0,4),ss=`${+T.slice(5,7)<4?y-1:y}-04-01`,f=(S.sc.timings||[]).map(t=>t.from).sort()[0];return f?(f>ss?f:ss):T};
+async function tAtt(){const t=ist(),d=S.date,lo=minT(d,pStart()),hi=d>t?d:t;$('#c').innerHTML='लोड हो रहा है…';await loadAtt(lo,hi);drawAtt()}
+const curList=()=>teachers.filter(t=>wd(t,S.date)&&(t.active!==false||att[`${S.date}_${t.id}`]));
+const CH=[['P','उपस्थित','#22c55e'],['L','लेट आगमन','#eab308'],['E','जल्दी प्रस्थान','#f97316'],['LE','लेट + जल्दी','#a855f7'],['CL','स्वीकृत अवकाश','#3b82f6'],['A','अनधिकृत अनुपस्थित','#ef4444'],['M','बीच में अनुपस्थित','#fb923c']];
+function drawAtt(){const d=S.date,T=ist(),act=teachers.filter(x=>x.active!==false),pend=[];
+for(let x=pStart();x<T;x=addD(x,1))if(act.some(t=>wd(t,x)&&!att[`${x}_${t.id}`]))pend.push(x);
+let h=`<div class="np"><input type=date value="${d}" class=in onchange="sdt(this.value)"></div>`;
+if(pend.length)h+=`<div class="np bg-amber-100 border border-amber-400 rounded p-2 my-2 text-sm"><b>इन ${pend.length} तारीखों की हाज़िरी अधूरी है (दर्ज नहीं)</b><div class="flex flex-wrap gap-1 mt-1 max-h-40 overflow-y-auto">${pend.map(x=>`<button class="bg-white border rounded px-2 py-1" onclick="sdt('${x}')">${fd(x)}</button>`).join('')}</div></div>`;
+h+=`<div class="my-2 font-bold">${fd(d)} (${DAYS[dow(d)]})</div>`;
+if(!sched(d))h+=`<p class="p-3 bg-white rounded">इस तारीख के लिए स्कूल का समय सेटिंग्स में नहीं भरा है।</p>`;
+else if(off(d))h+=`<p class="p-3 bg-white rounded">इस दिन अवकाश है ${hol(d)?'('+esc(hol(d).name||'')+')':''}</p>${S.edit?`<button class="btn bg-blue-600 mt-2" onclick="mkSp('${d}')">विशेष कार्यदिवस बनाएँ</button>`:''}`;
+else{const s=sched(d);h+=`<div class="np flex justify-between items-center gap-2 text-sm mb-2"><span>स्कूल समय: ${s.start} – ${s.end} (${tm(s.end)-tm(s.start)} मिनट)</span>${S.edit&&!spc(d)?`<button class="text-xs border border-red-400 text-red-600 rounded px-2 py-1" onclick="mkHol('${d}')">${d===T?'आज':'इस दिन'} अवकाश घोषित करें</button>`:''}</div>`;h+=curList().map(card).join('')||'<p>कोई शिक्षक नहीं</p>';
+if(S.edit)h+=`<button class="np btn bg-green-700 w-full mt-2" onclick="svAll()">सभी सेव करें (बाकी को उपस्थित मानकर)</button>`;
+if(spc(d)&&S.edit)h+=`<button class="np text-sm text-red-600 mt-3" onclick="rmSp('${d}')">विशेष कार्यदिवस हटाएँ</button>`}
+$('#c').innerHTML=h}
+function card(t){const r=att[`${S.date}_${t.id}`],D=S.D[t.id]||(S.D[t.id]=r?{st:r.st,fl:r.fl,fe:r.fe,fm:r.fm,in:r.in,out:r.out,gone:r.gone,back:r.back,note:r.note}:{st:'P'});
+const sv=r?'<span class="text-green-700 text-xs">✓ सेव</span>':'<span class="text-gray-500 text-xs">दर्ज नहीं</span>';
+if(!S.edit)return `<div class="bg-white rounded p-3 mb-2"><b>${esc(t.name)}</b> ${sv}<div class="text-sm">${r?lab(r)+' — '+dl(r).join(', '):''} ${esc(r?.note||'')}</div></div>`;
+const on=k=>k=='P'?D.st=='P':k=='CL'||k=='A'?D.st==k:k=='L'?D.fl:k=='E'?D.fe:k=='M'?D.fm:D.fl&&D.fe;
+const tf=(l,f)=>`<label class="text-xs block">${l}<input type=time value="${D[f]||''}" class="in" style="font-size:22px" oninput="fld('${t.id}','${f}',this.value)"></label>`;
+return `<div class="bg-white rounded p-3 mb-3 shadow-sm"><div class="flex justify-between mb-2"><b>${esc(t.name)} <span class="text-xs text-gray-500">${esc(t.post||'')}</span></b>${sv}</div>
+<div class="grid grid-cols-2 gap-2">${CH.map(([k,n,c])=>`<button class=chip style="border-color:${c};${on(k)?`background:${c};color:#fff`:`color:${c}`}" onclick="ch('${t.id}','${k}')">${n}</button>`).join('')}</div>
+<div class="grid grid-cols-2 gap-2 mt-2">${D.fl?tf('आने का समय','in'):''}${D.fe?tf('जाने का समय','out'):''}${D.fm?tf('गया (बीच में)','gone')+tf('लौटा','back'):''}</div>
+<input class="in mt-2" placeholder="टिप्पणी (वैकल्पिक)" value="${esc(D.note||'')}" oninput="fld('${t.id}','note',this.value)">
+<button class="btn bg-blue-600 w-full mt-2" onclick="sv1('${t.id}')">सेव</button></div>`}
+window.sdt=d=>{if(!d)return;S.date=d;S.D={};tAtt()};
+window.fld=(i,f,v)=>{S.D[i][f]=v};
+window.ch=(i,k)=>{const D=S.D[i];if(k=='P'||k=='CL'||k=='A'){D.st=k;D.fl=D.fe=D.fm=false}else{if(D.st!='X'){D.fl=D.fe=D.fm=false}D.st='X';
+if(k=='LE'){const v=!(D.fl&&D.fe);D.fl=D.fe=v}else{const f={L:'fl',E:'fe',M:'fm'}[k];D[f]=!D[f]}if(!D.fl&&!D.fe&&!D.fm)D.st='P'}drawAtt()};
+function chk(i){const D=S.D[i],sc=sched(S.date),ss=tm(sc.start),se=tm(sc.end);
+if(D.fl){if(!D.in)return'लेट आगमन का समय भरें';if(tm(D.in)<=ss)return`लेट आगमन का समय स्कूल के आगमन समय (${sc.start}) के बाद का होना चाहिए`}
+if(D.fe){if(!D.out)return'जल्दी प्रस्थान का समय भरें';if(tm(D.out)>=se)return`जल्दी प्रस्थान का समय स्कूल के प्रस्थान समय (${sc.end}) से पहले का होना चाहिए`}
+if(D.fm){if(!D.gone||!D.back)return'बीच में अनुपस्थिति का जाने और लौटने का समय भरें';
+if(tm(D.gone)<ss)return`बीच में जाने का समय स्कूल के आगमन समय (${sc.start}) से पहले नहीं हो सकता`;
+if(tm(D.back)>se)return`लौटने का समय स्कूल के प्रस्थान समय (${sc.end}) के बाद नहीं हो सकता`;
+if(tm(D.back)<=tm(D.gone))return'लौटने का समय जाने के समय के बाद का होना चाहिए'}
+return''}
+function save1(i){const D=S.D[i],sc=sched(S.date),k=`${S.date}_${i}`;
+const rec={date:S.date,tid:i,st:D.st,fl:!!D.fl,fe:!!D.fe,fm:!!D.fm,in:D.fl?D.in:'',out:D.fe?D.out:'',gone:D.fm?D.gone:'',back:D.fm?D.back:'',note:(D.note||'').trim(),ss:sc.start,se:sc.end,dur:tm(sc.end)-tm(sc.start)};
+att[k]=rec;setDoc(doc(db,'schools',S.id,'attendance',k),rec).catch(x=>toast(errm(x),1))}
+window.sv1=i=>{const m=chk(i);if(m)return toast(m,1);save1(i);toast('सेव हुआ');drawAtt()};
+window.svAll=()=>{const L=curList();for(const t of L){if(!S.D[t.id])card(t);const m=chk(t.id);if(m)return toast(`${t.name}: ${m}`,1)}L.forEach(t=>save1(t.id));toast('सभी सेव हुए');drawAtt()};
+window.mkHol=async d=>{if(!confirm(`${fd(d)} को अवकाश घोषित करें? इस दिन की हाज़िरी रिपोर्ट में नहीं गिनी जाएगी।`))return;if(await upd({holidays:[...(S.sc.holidays||[]),{from:d,to:d,name:'घोषित अवकाश'}]}))drawAtt()};
+async function upd(p){try{await updateDoc(doc(db,'schools',S.id),p);Object.assign(S.sc,p);toast('सेव हुआ');return true}catch(e){toast(errm(e),1);return false}}
+window.mkSp=async d=>{if(await upd({special:[...(S.sc.special||[]),d]}))drawAtt()};
+window.rmSp=async d=>{if(await upd({special:(S.sc.special||[]).filter(x=>x!==d)}))drawAtt()};
+
+// ---------- शिक्षक समरी ----------
+const box=(l,v,c='')=>`<div class="bg-white rounded p-2 ${c}"><div class="text-xs text-gray-600">${l}</div><div class="text-lg font-bold">${v}</div></div>`;
+function tTS(){$('#c').innerHTML=`<div class="np space-y-2"><select id=tt class=in>${teachers.map(t=>`<option value="${t.id}">${esc(t.name)}${t.active===false?' (निष्क्रिय)':''}</option>`).join('')}</select>${perUI('a')}<button class="btn bg-blue-600 w-full" onclick="tsGo()">दिखाएँ</button></div><div id=sts class="np"></div><div id=rep class="mt-3"></div>`;pc('a')}
+window.tsGo=async()=>{const t=teachers.find(x=>x.id==$('#tt').value),per=gp('a');if(!t||!per)return toast('अवधि सही चुनें',1);
+await loadAtt(per.from,minT(per.to,ist()));S.cur={t,per};const s=stats(t,range(per.from,per.to));const wk=s.wl.indexOf(Math.max(...s.wl));
+$('#sts').innerHTML=`<div class="grid grid-cols-2 gap-2 mt-3">${box('कुल कार्यदिवस',s.wd)}${box('उपस्थित दिन',s.pres)}${box('लेट दिन',s.lateD)}${box('जल्दी प्रस्थान दिन',s.earlyD)}${box('बीच में अनुपस्थित दिन',s.midD)}${box('स्वीकृत अवकाश',s.CL)}${box('अनधिकृत अनुपस्थिति',s.A,'bg-red-100 text-red-700 col-span-2')}${box('कुल समय-हानि (घं:मि)',hm(s.lost))}${box('कुल उपस्थित घंटे',hm(s.sch-s.lost))}${box('उपस्थिति %',pp(s))}${box('हाज़िरी दर्ज नहीं',s.wd-s.rec)}${box('सबसे ज़्यादा लेट/जल्दी का वार',s.wl[wk]>0?DAYS[wk]:'—')}${box('सबसे लंबी लगातार अनधिकृत अनुपस्थिति',s.streak+' दिन')}</div>
+<div class="space-y-2 mt-3"><button class="btn bg-indigo-600 w-full" onclick="rep('cal')">कैलेंडर रिपोर्ट – Download/Print</button><button class="btn bg-indigo-600 w-full" onclick="rep('det')">विस्तृत रिपोर्ट – Download/Print</button><button class="btn bg-green-600 w-full" onclick="wa()">WhatsApp के लिए टेक्स्ट कॉपी करें</button></div>`};
+window.rep=k=>{const{t,per}=S.cur;$('#rep').innerHTML=k=='cal'?calRep(t,per):detRep(t,per).html;prt(false)};
+window.wa=async()=>{const{t,per}=S.cur;try{await navigator.clipboard.writeText(detRep(t,per).text);toast('टेक्स्ट कॉपी हो गया')}catch(e){toast('कॉपी नहीं हो सका',1)}};
+function calRep(t,per){const ms=months(per),big=ms.length==1,T=ist(),cnt={};
+const mc=m=>{const[y,mo]=m,n=new Date(Date.UTC(y,mo,0)).getUTCDate(),f=new Date(Date.UTC(y,mo-1,1)).getUTCDay();let c='<div class=cg>'+DAYS.map(x=>`<b>${x}</b>`).join('')+'<i></i>'.repeat(f);
+for(let i=1;i<=n;i++){const d=`${y}-${P2(mo)}-${P2(i)}`;if(d<per.from||d>per.to){c+='<i></i>';continue}const k=dk(t,d);if(d<=T&&(k!='N'||wd(t,d)))cnt[k]=(cnt[k]||0)+1;
+c+=`<span class="ci ${big?'b':'s'}" style="${k=='N'?'border:2px solid #888;color:#333':`background:${C[k]};color:#fff`}">${i}</span>`}
+return `<div><div style="font-weight:700;text-align:center">${MON[mo-1]} ${y}</div>${c}</div></div>`};
+const body=big?mc(ms[0]):`<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px">${ms.map(mc).join('')}</div>`;
+const L=[['P','उपस्थित (पूरे समय)'],['L','लेट आगमन'],['E','जल्दी प्रस्थान / बीच में अनुपस्थित'],['LE','लेट + जल्दी / बीच में'],['CL','स्वीकृत अवकाश'],['A','अनधिकृत अनुपस्थित'],['H','रविवार / घोषित अवकाश'],['N','हाज़िरी दर्ज नहीं']];
+return ph(per)+`<div style="font-weight:700;margin-bottom:6px">${esc(t.name)} — ${esc(t.post||'')}</div>${body}<div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:10px;font-size:13px">${L.map(([k,n])=>`<div><span class="ci s" style="width:14px;height:14px;${k=='N'?'border:2px solid #888':`background:${C[k]}`}"></span> ${n}: <b>${cnt[k]||0}</b></div>`).join('')}</div>`}
+function detRep(t,per){let h=ph(per)+`<div style="font-weight:700">${esc(t.name)} (${esc(t.post||'')}) — विस्तृत रिपोर्ट</div>`,x=`*${t.name}* (${t.post||''})\n${S.sc.name}\nअवधि: ${per.label}\n`;const T=ist();
+for(const m of months(per)){const ds=mdates(m,per),s=stats(t,ds),rows=ds.filter(d=>{const r=att[`${d}_${t.id}`];return d<=T&&wd(t,d)&&r&&ev(r).k!=='P'}),ti=`${MON[m[1]-1]} ${m[0]}`;
+const sm=`कार्यदिवस ${s.wd} | उपस्थित ${s.pres} | लेट ${s.lateD} | जल्दी ${s.earlyD} | बीच में ${s.midD} | स्वीकृत अवकाश ${s.CL} | अनधिकृत ${s.A} | समय-हानि ${hm(s.lost)}`;
+h+=`<div style="margin:12px 0"><div style="font-weight:700;background:#e5e7eb;padding:3px">${ti}</div><div style="font-size:13px">${sm}</div>`;x+=`\n*${ti}*\n${sm}\n`;
+if(!rows.length){h+='<div>इस माह कोई अनियमितता नहीं</div>';x+='इस माह कोई अनियमितता नहीं\n'}
+else{h+=`<table class=tb><tr><th>तारीख</th><th>वार</th><th>स्थिति</th><th>निर्धारित समय</th><th>विवरण</th><th>मिनट</th><th>टिप्पणी</th></tr>${rows.map(d=>{const r=att[`${d}_${t.id}`],e=ev(r);x+=`${fd(d)} ${DAYS[dow(d)]}: ${lab(r)} — ${dl(r).join(', ')}${r.note?' ('+r.note+')':''}\n`;
+return `<tr><td>${fd(d)}</td><td>${DAYS[dow(d)]}</td><td>${lab(r)}</td><td>${r.ss}–${r.se}</td><td>${dl(r).join('<br>')}</td><td>${e.lost}</td><td>${esc(r.note)}</td></tr>`}).join('')}</table>`}
+h+='</div>'}
+const a=stats(t,range(per.from,per.to)),tt=`कुल योग: कार्यदिवस ${a.wd}, उपस्थित ${a.pres}, लेट ${a.lateD}, जल्दी ${a.earlyD}, बीच में ${a.midD}, स्वीकृत अवकाश ${a.CL}, अनधिकृत ${a.A}, कुल समय-हानि ${hm(a.lost)} घंटे, उपस्थिति ${pp(a)}%`;
+return{html:h+`<div style="font-weight:700;border-top:2px solid #000;padding-top:6px">${tt}</div>`+sg,text:x+`\n${tt}`}}
+
+// ---------- स्कूल समरी ----------
+const SL={a:'',L:'केवल लेट आगमन',E:'केवल जल्दी प्रस्थान',M:'केवल बीच में अनुपस्थित',CL:'केवल स्वीकृत अवकाश',A:'केवल अनधिकृत अनुपस्थित'};
+const WN=['रविवार','सोमवार','मंगलवार','बुधवार','गुरुवार','शुक्रवार','शनिवार'];
+const hit=(r,s)=>s=='L'?!!r.fl:s=='E'?!!r.fe:s=='M'?!!r.fm:s=='CL'?r.st=='CL':r.st=='A';
+const opt=(v,l)=>`<option value="${v}">${l}</option>`;
+window.ftg=v=>{$('#ftl').className=v=='s'?'bg-white rounded p-2 max-h-40 overflow-y-auto':'hidden'};
+function tSS(){$('#c').innerHTML=`<div class="np space-y-2">${perUI('b')}
+<select id=ftm class=in onchange="ftg(this.value)">${opt('a','सभी शिक्षक')}${opt('s','चुने हुए शिक्षक (चेकबॉक्स से)')}</select>
+<div id=ftl class=hidden>${teachers.map(t=>`<label class="block text-sm py-1"><input type=checkbox class=tck value="${t.id}"> ${esc(t.name)}${t.active===false?' (निष्क्रिय)':''}</label>`).join('')}</div>
+<select id=fst class=in>${Object.entries(SL).map(([k,v])=>opt(k,v||'सभी स्थितियाँ')).join('')}</select>
+<select id=fwd class=in>${opt('a','सभी वार')}${[1,2,3,4,5,6].map(i=>opt(i,WN[i])).join('')}</select>
+<div class="text-sm">न्यूनतम समय-हानि (घंटे)<input id=fh type=number min=0 step=0.5 value=0 class=in></div>
+<select id=fs class=in><option value=r>क्रम: उपस्थिति % (रैंक)</option><option value=n>क्रम: नाम</option><option value=l>क्रम: समय-हानि</option><option value=a>क्रम: अनधिकृत अनुपस्थिति</option></select>
+<button class="btn bg-blue-600 w-full" onclick="ssGo()">दिखाएँ</button></div><div id=so class="mt-3"></div>`;pc('b')}
+window.ssGo=async()=>{const per=gp('b');if(!per)return toast('अवधि सही चुनें',1);
+const T=ist(),all=range(per.from,per.to),wf=$('#fwd').value,vd=ds=>wf=='a'?ds:ds.filter(d=>dow(d)==wf),days=vd(all),stf=$('#fst').value,mode=$('#ftm').value,sel=[...document.querySelectorAll('.tck:checked')].map(x=>x.value);
+if(mode=='s'&&!sel.length)return toast('कम से कम एक शिक्षक चुनें',1);
+let prev;if(per.t=='m'){let[y,m]=per.from.split('-').map(Number);if(--m<1){m=12;y--}prev={from:`${y}-${P2(m)}-01`,to:`${y}-${P2(m)}-${P2(new Date(Date.UTC(y,m,0)).getUTCDate())}`}}
+else prev={from:addD(per.from,-all.length),to:addD(per.from,-1)};
+await loadAtt(prev.from,minT(per.to,T));
+const minL=(+$('#fh').value||0)*60,so=$('#fs').value,pd=vd(range(prev.from,prev.to));
+let rows=teachers.filter(t=>mode=='s'?sel.includes(t.id):true).map(t=>({t,s:stats(t,days),h:0}));
+if(stf!='a')rows.forEach(r=>{r.h=days.filter(d=>{const a=att[`${d}_${r.t.id}`];return d<=T&&wd(r.t,d)&&a&&hit(a,stf)}).length});
+rows=rows.filter(r=>r.s.lost>=minL&&(stf=='a'||r.h>0));
+const key={r:(a,b)=>(b.s.sch?(b.s.sch-b.s.lost)/b.s.sch:-1)-(a.s.sch?(a.s.sch-a.s.lost)/a.s.sch:-1)||a.s.A-b.s.A,n:(a,b)=>a.t.name.localeCompare(b.t.name,'hi'),l:(a,b)=>b.s.lost-a.s.lost,a:(a,b)=>b.s.A-a.s.A}[so];rows.sort(key);S.rows=rows;
+// तुलना: इस अवधि और पिछली अवधि दोनों में शिक्षकों का एक ही समूह (rows)
+const tot=(g,ds)=>{const a=g.reduce((z,t)=>{const s=stats(t,ds);z.s+=s.sch;z.l+=s.lost;return z},{s:0,l:0});return a.s?(a.s-a.l)/a.s*100:null};
+const grp=rows.map(r=>r.t),cur=tot(grp,days),pr=tot(grp,pd);
+const cmp=cur==null||pr==null?'':`${cur>=pr?'सुधार ▲':'गिरावट ▼'} ${Math.abs(cur-pr).toFixed(1)}% (${per.t=='m'?'पिछले महीने':'पिछली समान अवधि'} ${pr.toFixed(1)}%)`;
+const multi=days.filter(d=>d<=T).map(d=>{const ns=rows.filter(({t})=>{const r=att[`${d}_${t.id}`];return r&&wd(t,d)&&(stf=='a'?!['P','CL'].includes(ev(r).k):hit(r,stf))}).map(r=>r.t.name);return ns.length>=2?`<tr><td>${fd(d)}</td><td>${ns.length}</td><td>${ns.map(esc).join(', ')}</td></tr>`:''}).join('');
+const wide=days.length<=31;S.land=wide;
+const names=teachers.filter(t=>sel.includes(t.id)).map(t=>t.name),
+fl=esc([mode=='s'?`शिक्षक: ${names.length>4?names.slice(0,4).join(', ')+` +${names.length-4} और`:names.join(', ')}`:'शिक्षक: सभी',stf!='a'?`स्थिति: ${SL[stf]}`:'',wf!='a'?`वार: ${WN[wf]}`:'',minL?`न्यूनतम समय-हानि: ${minL/60} घं`:''].filter(Boolean).join(' | '));
+const sx=stf!='a';
+$('#so').innerHTML=`<div class="np flex gap-2 mb-2"><button class="btn bg-indigo-600" onclick="prt(S.land)">Print / PDF</button><button class="btn bg-green-600" onclick="csv()">CSV (Excel)</button></div>`+ph(per,`| फ़िल्टर: ${fl}`)+
+`<div class="text-lg font-bold">स्कूल का कुल समय-पालन: ${cur==null?'—':cur.toFixed(1)}% <span class="text-sm">${cmp}</span></div>
+<table class="tb mt-2"><tr><th>रैंक</th><th>शिक्षक</th><th>उपस्थिति %</th><th>लेट दिन</th><th>जल्दी दिन</th><th>बीच में</th><th>अनधिकृत</th><th>समय-हानि</th>${sx?'<th>चयनित स्थिति के दिन</th>':''}</tr>${rows.map((r,i)=>{const{t,s}=r,star=s.rec&&s.A==0&&s.lost==0;return `<tr style="${star?'background:#dcfce7':''}"><td>${i+1}</td><td>${star?'⭐ ':''}${esc(t.name)}</td><td>${pp(s)}</td><td>${s.lateD}</td><td>${s.earlyD}</td><td>${s.midD}</td><td style="color:#b91c1c;font-weight:700">${s.A}</td><td>${hm(s.lost)}</td>${sx?`<td>${r.h}</td>`:''}</tr>`}).join('')}</table>
+<div style="font-weight:700;margin-top:10px">जब 2 या अधिक शिक्षक अनुपस्थित/लेट रहे</div>${multi?`<table class=tb><tr><th>तारीख</th><th>संख्या</th><th>शिक्षक</th></tr>${multi}</table>`:'<div>कोई नहीं</div>'}
+<div style="font-weight:700;margin-top:10px">मासिक रजिस्टर</div>${wide?`<div style="overflow-x:auto"><table class=tb><tr><th>शिक्षक</th>${days.map(d=>`<th>${+d.slice(8)}</th>`).join('')}</tr>${rows.map(({t})=>`<tr><td style="white-space:nowrap">${esc(t.name)}</td>${days.map(d=>{const k=dk(t,d);return `<td style="text-align:center;${k=='N'?'':`background:${C[k]};color:#fff`}">${RC[k]}</td>`}).join('')}</tr>`).join('')}</table></div><div style="font-size:11px">उ=उपस्थित ले=लेट ज=जल्दी ले+ज=दोनों अव=स्वीकृत अवकाश अन=अनधिकृत —=अवकाश</div>`:'<div>रजिस्टर के लिए महीना या 31 दिन तक की range चुनें।</div>'}`+sg};
+window.csv=()=>{const L=[['नाम','पद','कार्यदिवस','उपस्थित','लेट दिन','जल्दी दिन','बीच में दिन','स्वीकृत अवकाश','अनधिकृत','समय-हानि','उपस्थिति %']].concat(S.rows.map(({t,s})=>[t.name,t.post||'',s.wd,s.pres,s.lateD,s.earlyD,s.midD,s.CL,s.A,hm(s.lost),pp(s)]));
+const b=new Blob(['\ufeff'+L.map(r=>r.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(',')).join('\n')],{type:'text/csv;charset=utf-8'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='school-summary.csv';a.click()};
+
+// ---------- सेटिंग्स ----------
+function tSet(){const c=$('#c');if(!S.edit){c.innerHTML='<p class="p-4 bg-white rounded">यह विद्यालय केवल देखने के लिए है।</p>';return}const s=S.sc,T=ist();
+const sec=(t,b)=>`<section class="bg-white p-3 rounded space-y-2"><h3 class="font-bold">${t}</h3>${b}</section>`,x=(f,a)=>`<button class="text-red-600 px-2" onclick="${f}(${a})">✕</button>`;
+c.innerHTML=`<div class="space-y-4">`+
+sec('स्कूल का पता (प्रिंट हेडर के लिए)',`<textarea id=ad class=in>${esc(s.address||'')}</textarea><button class="btn bg-blue-600" onclick="svAd()">सेव</button>`)+
+sec('स्टाफ प्रबंधन',`<input type=hidden id=si><input id=sn class=in placeholder="नाम"><input id=sp class=in placeholder="पद"><input id=sm class=in type=tel placeholder="मोबाइल"><label class="text-xs">कार्यग्रहण तिथि<input id=sj type=date class=in></label><button class="btn bg-blue-600" onclick="svT()">सेव करें</button>
+${teachers.map(t=>`<div class="flex items-center gap-2 text-sm border-t pt-1 ${t.active===false?'text-gray-400':''}"><span class=flex-1>${esc(t.name)} · ${esc(t.post||'')} · ${esc(t.mobile||'')} · ${t.join?fd(t.join):''}</span><button onclick="edT('${t.id}')">✎</button><button class="text-xs bg-red-600 text-white rounded px-2 py-1" onclick="dlT('${t.id}')">🗑 डिलीट</button></div>`).join('')}`)+
+sec('स्कूल समय',`<div class="flex gap-2"><label class="flex-1 text-xs">आगमन<input id=ts type=time class=in></label><label class="flex-1 text-xs">प्रस्थान<input id=te type=time class=in></label></div><label class="text-xs">तारीख से<input id=td type=date value="${T}" class=in></label>
+<label class=block><input type=radio name=sc value=1> केवल इस तारीख के लिए</label><label class=block><input type=radio name=sc value=2 checked> इस तारीख और आगे के सभी दिनों के लिए</label><button class="btn bg-blue-600" onclick="svTm()">सेव</button>
+${(s.timings||[]).map((t,i)=>`<div class="text-sm flex justify-between border-t pt-1"><span>${fd(t.from)}${t.to?' (केवल इस दिन)':' से आगे'}: ${t.start}–${t.end}</span>${x('dlTm',i)}</div>`).join('')}`)+
+sec('अवकाश प्रबंधन (रविवार अपने-आप)',`<div class="flex gap-2"><input id=hf type=date class=in><input id=ht type=date class=in></div><input id=hn class=in placeholder="अवकाश का नाम (जैसे दीपावली)"><button class="btn bg-blue-600" onclick="svH()">अवकाश जोड़ें (एक दिन के लिए दोनों में वही तारीख)</button>
+${(s.holidays||[]).map((h,i)=>`<div class="text-sm flex justify-between border-t pt-1"><span>${fd(h.from)}–${fd(h.to)} ${esc(h.name||'')}</span>${x('dlH',i)}</div>`).join('')}
+<div class="border-t pt-2"><b class="text-sm">विशेष कार्यदिवस (रविवार/अवकाश पर स्कूल खुला)</b><div class="flex gap-2"><input id=sd2 type=date class=in><button class="btn bg-green-600" onclick="svSp()">जोड़ें</button></div>${(s.special||[]).map((d,i)=>`<div class="text-sm flex justify-between"><span>${fd(d)}</span>${x('dlSp',i)}</div>`).join('')}</div>`)+`</div>`}
+window.svAd=async()=>{await upd({address:$('#ad').value.trim()})};
+window.edT=i=>{const t=teachers.find(x=>x.id==i);$('#si').value=i;$('#sn').value=t.name;$('#sp').value=t.post||'';$('#sm').value=t.mobile||'';$('#sj').value=t.join||'';scrollTo(0,0)};
+window.svT=async()=>{const n=$('#sn').value.trim();if(!n)return toast('नाम लिखें',1);const d={name:n,post:$('#sp').value.trim(),mobile:$('#sm').value.trim(),join:$('#sj').value},i=$('#si').value;
+try{if(i)await setDoc(doc(db,'schools',S.id,'teachers',i),d,{merge:true});else await addDoc(collection(db,'schools',S.id,'teachers'),{...d,active:true});await pick(S.id);toast('सेव हुआ');tSet()}catch(e){toast(errm(e),1)}};
+window.dlT=async i=>{const t=teachers.find(x=>x.id==i);if(!t||!confirm(`शिक्षक "${t.name}" को डिलीट करें? इसकी सारी हाज़िरी भी हमेशा के लिए हट जाएगी।`))return;
+try{const q=await getDocs(query(collection(db,'schools',S.id,'attendance'),where('tid','==',i)));await Promise.all(q.docs.map(d=>deleteDoc(d.ref)));await deleteDoc(doc(db,'schools',S.id,'teachers',i));await pick(S.id);toast('शिक्षक डिलीट हुआ');tSet()}catch(e){toast(errm(e),1)}};
+window.svTm=async()=>{const a=$('#ts').value,b=$('#te').value,d=$('#td').value,one=document.querySelector('input[name=sc]:checked').value=='1';if(!a||!b||!d||tm(b)<=tm(a))return toast('समय और तारीख सही भरें',1);
+let T=(S.sc.timings||[]).filter(t=>one?!(t.to&&t.from===d):t.from!==d);T.push(one?{from:d,to:d,start:a,end:b}:{from:d,start:a,end:b});if(await upd({timings:T}))tSet()};
+window.dlTm=async i=>{const T=[...S.sc.timings];T.splice(i,1);if(await upd({timings:T}))tSet()};
+window.svH=async()=>{const f=$('#hf').value,t=$('#ht').value||f;if(!f||t<f)return toast('तारीख सही भरें',1);if(await upd({holidays:[...(S.sc.holidays||[]),{from:f,to:t,name:$('#hn').value.trim()}]}))tSet()};
+window.dlH=async i=>{const H=[...S.sc.holidays];H.splice(i,1);if(await upd({holidays:H}))tSet()};
+window.svSp=async()=>{const d=$('#sd2').value;if(d&&await upd({special:[...(S.sc.special||[]),d]}))tSet()};
+window.dlSp=async i=>{const H=[...S.sc.special];H.splice(i,1);if(await upd({special:H}))tSet()};
+
+// ---------- कंट्रोल पैनल ----------
+function tCP(){const sel=i=>`<select id=nr_${i} class="border rounded p-2 text-base" style="min-height:44px"><option value=E>पूरा अधिकार (Edit)</option><option value=V>केवल देखना (View)</option></select>`;
+$('#c').innerHTML=`<div class="space-y-3"><div class="flex gap-2"><input id=nsn class=in placeholder="नए विद्यालय का नाम"><button class="btn bg-green-600 px-4 py-3" onclick="addSc()">जोड़ें</button></div>${Object.entries(S.schools).map(([id,s])=>{const L=[...(s.editors||[]).map(e=>[e,'E']),...(s.viewers||[]).map(e=>[e,'V'])];return `<div class="bg-white p-3 rounded space-y-2 shadow-sm"><div class="flex gap-2"><input id=rn_${id} class=in value="${esc(s.name)}"><button class="btn bg-blue-600 px-3 py-3" onclick="rnSc('${id}')">नाम बदलें</button></div>
+<div class="text-sm text-gray-700">शिक्षक: <b id=tc_${id}>…</b> &nbsp;|&nbsp; अधिकृत यूज़र: <b>${L.length}</b></div>
+<div class="text-sm font-bold ${L.length>=MAX_EMAILS_PER_SCHOOL?'text-red-600':'text-green-700'}">${L.length} / ${MAX_EMAILS_PER_SCHOOL} ईमेल उपयोग हो चुके हैं</div>
+${L.map(([e,r])=>`<div class="border rounded p-2 space-y-1"><div class="text-sm break-all">${esc(e)}</div><div class="flex gap-2"><select class="border rounded p-2 text-base flex-1" style="min-height:44px" onchange="setEm('${id}','${esc(e)}',this.value)"><option value=E ${r=='E'?'selected':''}>पूरा अधिकार (Edit)</option><option value=V ${r=='V'?'selected':''}>केवल देखना (View)</option></select><button class="text-red-600 border border-red-400 rounded px-4 text-lg" style="min-height:44px" onclick="if(confirm('इस Gmail को हटाएँ?'))setEm('${id}','${esc(e)}','')">✕</button></div></div>`).join('')}
+<div class="space-y-2 border-t pt-2"><input id=ne_${id} type=email class=in placeholder="Gmail जोड़ें (@gmail.com)"><div class="flex gap-2">${sel(id)}<button class="btn bg-green-600 flex-1 py-3 text-lg" onclick="adE('${id}')">+ जोड़ें</button></div></div></div>`}).join('')}</div>`;
+Object.keys(S.schools).forEach(async id=>{try{const n=(await getDocs(collection(db,'schools',id,'teachers'))).size,el=$('#tc_'+id);if(el)el.textContent=n}catch(e){const el=$('#tc_'+id);if(el)el.textContent='—'}})}
+window.addSc=async()=>{const n=$('#nsn').value.trim();if(!n)return;try{await addDoc(collection(db,'schools'),{name:n,address:'',editors:[],viewers:[],timings:[],holidays:[],special:[]});await loadSchools();if(!S.id)await pick(Object.keys(S.schools)[0]);go('cp')}catch(e){toast(errm(e),1)}};
+window.rnSc=async id=>{const n=$('#rn_'+id).value.trim();if(!n)return toast('विद्यालय का नाम खाली नहीं हो सकता',1);try{await updateDoc(doc(db,'schools',id),{name:n});await loadSchools();go('cp');toast('नाम बदला')}catch(e){toast(errm(e),1)}};
+window.setEm=async(id,e,r)=>{const s=S.schools[id],E=(s.editors||[]).filter(x=>x!==e),V=(s.viewers||[]).filter(x=>x!==e);if(r=='E')E.push(e);if(r=='V')V.push(e);
+try{await updateDoc(doc(db,'schools',id),{editors:E,viewers:V});s.editors=E;s.viewers=V;if(id===S.id)S.edit=S.sup||E.includes(S.em);tCP()}catch(x){toast(errm(x),1)}};
+window.adE=id=>{const e=$('#ne_'+id).value.trim().toLowerCase(),s=S.schools[id],all=[...(s.editors||[]),...(s.viewers||[])].map(x=>x.toLowerCase());
+if(!/^[a-z0-9._%+-]+@gmail\.com$/.test(e))return toast('कृपया सही Gmail पता (@gmail.com) लिखें',1);
+if(all.includes(e))return toast('यह Gmail इस विद्यालय की सूची में पहले से मौजूद है',1);
+if(all.length>=MAX_EMAILS_PER_SCHOOL)return toast(`इस विद्यालय में अधिकतम ${MAX_EMAILS_PER_SCHOOL} Gmail ही जोड़ी जा सकती हैं। नई जोड़ने से पहले किसी को हटाएँ`,1);
+setEm(id,e,$('#nr_'+id).value)};
+</script></body></html>
