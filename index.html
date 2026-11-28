@@ -32,7 +32,7 @@ import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,co
 const fapp=initializeApp(firebaseConfig),auth=getAuth(fapp);
 const db=initializeFirestore(fapp,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})});
 const $=s=>document.querySelector(s),SU=SUPER_ADMIN_EMAIL.toLowerCase();
-const S={D:{},get sc(){return this.schools?.[this.id]||{}}};let teachers=[],att={};
+const S={D:{},get sc(){return this.schools?.[this.id]||{}}};let teachers=[],att={},pS=null;
 const P2=n=>String(n).padStart(2,'0');
 const ist=()=>{const d=new Date(Date.now()+19800000);return `${d.getUTCFullYear()}-${P2(d.getUTCMonth()+1)}-${P2(d.getUTCDate())}`};
 const fd=d=>d.split('-').reverse().join('/');
@@ -137,14 +137,14 @@ $('#app').innerHTML=`<div class="np sticky top-0 bg-white shadow z-10 p-2 flex g
 window.go=t=>{if(!S.id)t='cp';S.tab=t;shell();({att:tAtt,ts:tTS,ss:tSS,set:tSet,cp:tCP})[t]()};
 
 // ---------- Daily attendance ----------
-const pStart=()=>{const T=ist(),y=+T.slice(0,4),ss=`${+T.slice(5,7)<4?y-1:y}-04-01`,f=(S.sc.timings||[]).map(t=>t.from).sort()[0];return f?(f>ss?f:ss):T};
+const pStart=()=>{const T=ist(),y=+T.slice(0,4),ss=`${+T.slice(5,7)<4?y-1:y}-04-01`,f=(S.sc.timings||[]).map(t=>t.from).sort()[0];let r=f?(f>ss?f:ss):T;if(S.sc.trackFrom&&S.sc.trackFrom>r)r=S.sc.trackFrom;return r};
 async function tAtt(){const t=ist(),d=S.date,lo=minT(d,pStart()),hi=d>t?d:t;$('#c').innerHTML='Loading…';await loadAtt(lo,hi);drawAtt()}
 const curList=()=>teachers.filter(t=>wd(t,S.date));
 const CH=[['P','Present','#22c55e'],['L','Late arrival','#eab308'],['E','Early exit','#f97316'],['LE','Late + early','#a855f7'],['CL','Approved leave','#3b82f6'],['A','Unauthorized absent','#ef4444'],['M','Out mid-day','#fb923c']];
 function drawAtt(){const d=S.date,T=ist(),act=teachers,pend=[];
 for(let x=pStart();x<T;x=addD(x,1))if(act.some(t=>wd(t,x)&&!att[`${x}_${t.id}`]))pend.push(x);
 let h=`<div class="np">${dI('dd',d,'sdt(this.value)')}</div>`;
-if(pend.length)h+=`<div class="np bg-amber-100 border border-amber-400 rounded p-2 my-2 text-sm"><b>${pend.length} dates have incomplete attendance (not recorded)</b><div class="flex flex-wrap gap-1 mt-1 max-h-40 overflow-y-auto">${pend.map(x=>`<button class="bg-white border rounded px-2 py-1" onclick="sdt('${x}')">${fd(x)}</button>`).join('')}</div></div>`;
+const sesOf=x=>+x.slice(5,7)<4?+x.slice(0,4)-1:+x.slice(0,4);const SS=[...new Set(pend.map(sesOf))].sort((a,b)=>b-a);if(SS.length){if(pS==null||!SS.includes(pS))pS=SS[0];const shown=pend.filter(x=>sesOf(x)===pS),G={};shown.forEach(x=>{const k=x.slice(0,7);(G[k]=G[k]||[]).push(x)});h+=`<details class="np bg-amber-50 border border-amber-400 rounded p-2 my-2 text-sm"><summary class="font-bold cursor-pointer">${pend.length} dates not recorded (tap to open)</summary><div class="mt-2"><label class="text-xs">Academic session</label><select class=in onchange="pS=+this.value;drawAtt()">${SS.map(x=>`<option value=${x} ${x===pS?'selected':''}>${x}–${String(x+1).slice(2)} (${pend.filter(d=>sesOf(d)===x).length} dates)</option>`).join('')}</select></div><div class="mt-2 space-y-2">${Object.keys(G).map(m=>`<details class="bg-white rounded p-2"><summary class="cursor-pointer font-semibold">${MON[+m.slice(5)-1]} ${m.slice(0,4)} — ${G[m].length} dates</summary><div class="flex flex-wrap gap-1 mt-2">${G[m].map(x=>`<button class="bg-white border rounded px-2 py-1" onclick="sdt('${x}')">${fd(x)}</button>`).join('')}</div></details>`).join('')}</div><button class="btn bg-gray-600 btn-s mt-2" onclick="skipPend()">Ignore older dates (count from today)</button></details>`;}
 h+=`<div class="my-2 font-bold">${fd(d)} (${DAYS[dow(d)]})</div>`;
 if(!sched(d))h+=`<p class="p-3 bg-white rounded">School timing for this date is not set in Settings.</p>`;
 else if(off(d))h+=`<p class="p-3 bg-white rounded">This is a holiday ${hol(d)?'('+esc(hol(d).name||'')+')':''}</p>${S.edit?`<button class="btn bg-blue-600 mt-2" onclick="mkSp('${d}')">Make special working day</button>`:''}`;
@@ -264,9 +264,12 @@ ${teachers.map(t=>`<div class="flex items-center gap-2 text-sm border-t pt-1 ${t
 sec('School time',`<div class="flex gap-2"><label class="flex-1 text-xs">Arrival<input id=ts type=time class=in></label><label class="flex-1 text-xs">Departure<input id=te type=time class=in></label></div><div class="text-xs">From date${dI('td',T)}</div>
 <label class=block><input type=radio name=sc value=1> Only for this date</label><label class=block><input type=radio name=sc value=2 checked> From this date onward</label><button class="btn bg-blue-600" onclick="svTm()">Save</button>
 ${(s.timings||[]).map((t,i)=>`<div class="text-sm flex justify-between border-t pt-1"><span>${fd(t.from)}${t.to?' (this day only)':' onward'}: ${t12(t.start)} – ${t12(t.end)}</span>${x('dlTm',i)}</div>`).join('')}`)+
+sec('Tracking start date',`<div class="text-xs">Dates before this are not checked for "not recorded"</div>${dI('tf',S.sc.trackFrom||'')}<button class="btn bg-blue-600" onclick="svTf()">Save</button>`)+
 sec('Holiday management (Sundays automatically)',`<div class="text-xs">from</div>${dI('hf','')}<div class="text-xs">to (leave empty if single day)</div>${dI('ht','')}<input id=hn class=in placeholder="Holiday name (e.g. Diwali)"><button class="btn bg-blue-600" onclick="svH()">Add holiday</button>
 ${(s.holidays||[]).map((h,i)=>`<div class="text-sm flex justify-between border-t pt-1"><span>${fd(h.from)}–${fd(h.to)} ${esc(h.name||'')}</span>${x('dlH',i)}</div>`).join('')}
 <div class="border-t pt-2"><b class="text-sm">Special working day (school open on Sunday/holiday)</b><div class="flex gap-2">${dI('sd2','')}<button class="btn bg-green-600" onclick="svSp()">Add</button></div>${(s.special||[]).map((d,i)=>`<div class="text-sm flex justify-between"><span>${fd(d)}</span>${x('dlSp',i)}</div>`).join('')}</div>`)+`</div>`}
+window.skipPend=async()=>{if(!confirm('Start counting from today? Older not-recorded dates will no longer be listed.'))return;if(await upd({trackFrom:ist()}))drawAtt()};
+window.svTf=async()=>{const d=dv('tf');if(!d)return toast('Select a date',1);if(await upd({trackFrom:d}))S.pending=null,tSet()};
 window.svAd=async()=>{await upd({address:$('#ad').value.trim()})};
 window.edT=i=>{const t=teachers.find(x=>x.id==i);$('#si').value=i;$('#sn').value=t.name;$('#sp').value=t.post||'';$('#sm').value=t.mobile||'';sdv('sj',t.join||'');scrollTo(0,0)};
 window.svT=async()=>{const n=$('#sn').value.trim();if(!n)return toast('Enter name',1);const d={name:n,post:$('#sp').value.trim(),mobile:$('#sm').value.trim(),join:dv('sj')},i=$('#si').value;
