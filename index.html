@@ -13,8 +13,8 @@
 .ci.b{width:42px;height:42px;font-size:16px}.ci.s{width:24px;height:24px;font-size:11px}
 .tb{border-collapse:collapse;width:100%;font-size:12px}.tb td,.tb th{border:1px solid #999;padding:2px 4px}
 .chip{border:2px solid;border-radius:8px;padding:8px 6px;font-size:13px;font-weight:600}
-.dp{position:relative;display:flex;justify-content:space-between;align-items:center;min-height:44px;cursor:pointer;background:#fff;overflow:hidden}
-.dp input[type=date]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;border:0;padding:0;margin:0;-webkit-appearance:none;appearance:none}
+.dw{position:relative;display:flex;gap:6px;align-items:center}
+.dh{position:absolute;right:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none}
 @media print{.np{display:none!important}body{background:#fff}#c{padding:0!important}}
 </style><style id="ps"></style></head>
 <body class="bg-gray-100 text-gray-900">
@@ -77,10 +77,17 @@ const pp=s=>s.sch?((s.sch-s.lost)/s.sch*100).toFixed(1):'—';
 // ---------- Period ----------
 // ---------- Dates: always DD/MM/YYYY; calendar picker; no year limit ----------
 const yrRange=()=>{const cy=+ist().slice(0,4),ts=(S.sc.timings||[]).map(t=>+(t.from||'').slice(0,4)).filter(Boolean),lo=Math.min(2020,...ts);const a=[];for(let y=cy+10;y>=lo;y--)a.push(y);return a};
-const dI=(id,v,oc='')=>`<label class="dp in"><span id="${id}_l">${v?fd(v):'Choose date'}</span><span>📅</span><input type=date id=${id} value="${v||''}" onchange="dpu(this);${oc}"></label>`;
-window.dpu=el=>{const l=document.getElementById(el.id+'_l');if(l)l.textContent=el.value?fd(el.value):'Choose date'};
+const dI=(id,v,oc='')=>`<div class="dw"><input id=${id}_t class="in" style="flex:1;min-width:0" inputmode="numeric" maxlength="10" placeholder="DD/MM/YYYY" value="${v?fd(v):''}" oninput="dtyp(this)" onchange="dtc('${id}')"><button type=button class="btn bg-gray-600" style="padding:8px 12px" onclick="dpo('${id}')">📅</button><input type=date id=${id} class="dh" value="${v||''}" onchange="dpk('${id}');${oc}"></div>`;
+window.dtyp=el=>{const d=el.value.replace(/\D/g,'').slice(0,8);let o=d.slice(0,2);if(d.length>2)o+='/'+d.slice(2,4);if(d.length>4)o+='/'+d.slice(4);el.value=o};
+window.dtc=id=>{const t=document.getElementById(id+'_t'),h=document.getElementById(id);let iso='';const m=t.value.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+if(t.value.trim()!==''){if(!m)return badDate(t,h);const dt=new Date(Date.UTC(+m[3],+m[2]-1,+m[1]));if(dt.getUTCDate()!=+m[1]||dt.getUTCMonth()!=+m[2]-1)return badDate(t,h);iso=`${m[3]}-${m[2]}-${m[1]}`}
+if(iso!==h.value){h.value=iso;h.dispatchEvent(new Event('change',{bubbles:true}))}};
+const badDate=(t,h)=>{toast('Enter date as DD/MM/YYYY',1);t.value=h.value?fd(h.value):''};
+window.dpo=id=>{const h=document.getElementById(id);try{h.showPicker()}catch(e){h.focus();h.click()}};
+window.dpk=id=>{const h=document.getElementById(id),t=document.getElementById(id+'_t');if(t)t.value=h.value?fd(h.value):''};
+
 const dv=id=>document.getElementById(id)?.value||'';
-const sdv=(id,v)=>{const el=document.getElementById(id);if(el){el.value=v||'';dpu(el)}};
+const sdv=(id,v)=>{const h=document.getElementById(id);if(h){h.value=v||'';dpk(id)}};
 const qp=(id,p)=>$(`#${id} [data-p=${p}]`);
 const mSel=(id,v)=>{const[y,m]=(v||ist().slice(0,7)).split('-').map(Number);return `<div id=${id} class="flex gap-2"><select data-p=m class="in">${MON.map((n,i)=>`<option value=${i+1} ${i+1==m?'selected':''}>${n}</option>`).join('')}</select><select data-p=y class="in">${yrRange().map(x=>`<option value=${x} ${x==y?'selected':''}>${x}</option>`).join('')}</select></div>`};
 window.mv=id=>`${qp(id,'y').value}-${P2(qp(id,'m').value)}`;
